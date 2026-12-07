@@ -371,6 +371,15 @@ button.wh-reset{display:block;width:100%;margin-top:8px}
 .wh-opt.no{opacity:.75}
 @media (max-width:900px){.wh-maprow.quizmode{grid-template-columns:1fr}.wh-maprow.quizmode .wh-map{order:-1}}
 @media (min-width:901px){.wh-maprow .wh-map{position:sticky;top:70px}}
+
+/* очередь ачивок с таймером */
+.wh-toast{display:block;padding:0;overflow:hidden;animation:whToast .35s ease-out}
+.wh-toast.out{animation:whToastOut .45s ease-in forwards}
+.wh-toast-row{display:flex;align-items:center;gap:12px;padding:11px 14px}
+.wh-toast-bar{height:4px;background:var(--panel-border)}
+.wh-toast-bar i{display:block;height:100%;width:100%;background:var(--accent);transform-origin:left center;animation:whBar 5s linear forwards}
+@keyframes whBar{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@keyframes whToastOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-14px)}}
 </style>
   </head>
   <body>
@@ -694,7 +703,7 @@ function bestOf(q){return q.options.reduce(function(a,b){return b.q>a.q?b:a;});}
 function buildQs(sec,lv){return D.kf(sec).map(function(c){return {id:c.id,section:c.section,title:c.title,v:c.v[lv],options:D.qy(c.v[lv].options)};});}
 function serializeRun(z){
   var opt={};z.qs.forEach(function(q){opt[q.id]=q.options.map(function(o){return o.label;});});
-  return {aid:z.aid,sec:z.sec,lvl:z.lvl,ids:z.qs.map(function(q){return q.id;}),opt:opt,i:z.i,S:z.S,sk:z.skips,
+  return {aid:z.aid,sec:z.sec,lvl:z.lvl,ids:z.qs.map(function(q){return q.id;}),opt:opt,i:z.i,S:z.S,qp:z.qp||0,rt:z.rt||{},sk:z.skips,
     ans:z.ans.map(function(a){return {id:a.q.id,label:a.chosen.label};}),weak:z.weak};
 }
 function restoreRun(r){
@@ -707,7 +716,7 @@ function restoreRun(r){
       return {id:c.id,section:c.section,title:c.title,v:v,options:opts};
     });
     var ans=r.ans.map(function(a){var q=qs.find(function(x){return x.id===a.id;}),ch=q.options.find(function(o){return o.label===a.label;});return {q:q,chosen:ch,best:bestOf(q)};});
-    return {aid:r.aid||newId(),sec:r.sec,lvl:r.lvl,qs:qs,i:r.i,S:r.S,skips:r.sk,ans:ans,weak:r.weak||[]};
+    return {aid:r.aid||newId(),sec:r.sec,lvl:r.lvl,qs:qs,i:r.i,S:r.S,qp:r.qp||0,rt:r.rt||{},skips:r.sk,ans:ans,weak:r.weak||[]};
   }catch(e){return null;}
 }
 
@@ -732,7 +741,7 @@ function MapView(p){
   var depth=[],i;for(i=12;i>=1;i--)depth.push(i);
   function pin(city,e,text,main){var q=MAP.c[city];setHov({x:q[0]/MAP.w*100,y:q[1]/MAP.h*100,city:CN[city],text:text,e:e,main:main});}
   return h("div",{className:"wh-map"+(p.sel?" has-sel":"")},
-    h("div",{className:"wh-map-hint"},"Нажмите на точку, чтобы открыть досье. Цвет точки — сложность, мелкие точки — отдельные жалобы."),
+    h("div",{className:"wh-map-hint"},"Нажмите на точку, чтобы открыть досье. Цвет точки показывает сложность, всего 15 точек: по пять на каждый уровень."),
     h("div",{className:"wh-map-stage",onClick:function(ev){if(ev.target.closest&&ev.target.closest(".wh-pins"))return;setFl(null);if(p.sel)p.onSel(null);}},
     h("svg",{viewBox:"0 0 "+MAP.w+" "+(MAP.h+20),className:"wh-map-svg",role:"img","aria-label":"Карта России с точками жалоб"},
       h("path",{d:MAP.grid,className:"wh-grid"}),
@@ -741,9 +750,6 @@ function MapView(p){
       roster.map(function(r){
         var e=r.e,on=p.sel===e.key,dim=p.sel?!on:(fl&&e.lv!==fl),m=MAP.c[r.pl.main];
         return h("g",{key:e.key,className:"wh-pins"+(on?" sel":"")+(dim?" dim":"")+(r.done?" done":""),style:{"--ea":LVCOL[e.lv]}},
-          r.pl.sats.map(function(c,j){var q=MAP.c[c];
-            return h("g",{key:c,className:"wh-sat",onMouseEnter:function(){pin(c,e,e.crimes[j%e.crimes.length],false);},onMouseLeave:function(){setHov(null);},onClick:function(){p.onSel(e.key);}},
-              h("circle",{cx:q[0],cy:q[1],r:12,className:"wh-hit"}),h("circle",{cx:q[0],cy:q[1],r:3.4,className:"wh-dot"}));}),
           h("g",{className:"wh-main",tabIndex:0,role:"button","aria-label":"Жалобы, "+CN[r.pl.main]+", тема: "+secTitleOf(e.sec)+", сложность: "+LVN[e.lv]+(r.done?", пройдено":""),
               onMouseEnter:function(){pin(r.pl.main,e,"Тема: "+secTitleOf(e.sec)+". Сложность: "+LVN[e.lv]+". Вопросов пройдено: "+(r.done&&!r.prog?10:r.prog)+" из 10.",true);},onMouseLeave:function(){setHov(null);},onClick:function(){p.onSel(e.key);},
               onKeyDown:function(ev){if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();p.onSel(e.key);}}},
@@ -753,7 +759,7 @@ function MapView(p){
             h("circle",{cx:m[0],cy:m[1],r:on?9:7,className:"wh-core2"}),
             r.done?h("text",{x:m[0],y:m[1]+3.6,className:"wh-tick",textAnchor:"middle"},"✓"):null));
       })),
-    hov?h("div",{className:"wh-tip",style:{left:hov.x+"%",top:hov.y+"%","--ea":LVCOL[hov.e.lv],transform:"translate("+(hov.x<22?"-12%":hov.x>78?"-88%":"-50%")+",calc(-100% - 14px))"}},h("b",{},(hov.main?"Очаг · ":"Жалоба · ")+"г. "+hov.city),h("span",{},hov.text)):null),
+    hov?h("div",{className:"wh-tip",style:{left:hov.x+"%",top:hov.y+"%","--ea":LVCOL[hov.e.lv],transform:"translate("+(hov.x<22?"-12%":hov.x>78?"-88%":"-50%")+",calc(-100% - 14px))"}},h("b",{},"Очаг жалоб · г. "+hov.city),h("span",{},hov.text)):null),
     h("div",{className:"wh-legend"},LV.map(function(l){var on=fl===l;
       return h("button",{key:l,type:"button",className:"wh-leg"+(on?" on":""),style:{"--ea":LVCOL[l]},onClick:function(){setFl(on?null:l);if(p.sel)p.onSel(null);}},
         h("i",{className:"wh-ldot"}),LVN[l],h("small",{},cnt(P,l)+" из "+SEC.length));})));
@@ -831,7 +837,7 @@ function Quiz(p){
       bad?h("div",{className:"wh-hk"},h("div",{className:"wh-lab"},"Как "+e.name+" это использует"),
         h("div",{},h("b",{},"Быстрый способ: "),T(v.fast)),h("div",{},h("b",{},"Скрытный способ: "),T(v.stealth))):null,
       good&&fb.q<3?h("div",{className:"wh-fbline"},h("b",{className:"a"},"Рекомендация: "),T(v.tip)):null,
-      bad?h("div",{className:"wh-fbline"},h("b",{},"Выбери другой ответ, чтобы продолжить. За каждый неверный ответ снимаются баллы.")):null):null,
+      bad?h("div",{className:"wh-fbline"},h("b",{},"Выбери другой ответ, чтобы продолжить. За каждый неверный ответ снимаются баллы, но верный ответ в итоге всё равно даёт минимум 1 балл.")):null):null,
     h("div",{className:"wh-foot"},
       good?h("button",{type:"button",className:"wh-go sm",onClick:p.onNext},z.i+1>=z.qs.length?"Завершить взлом →":"Далее →"):h("span",{className:"wh-wait"},"Выбери верный ответ, чтобы перейти к следующему вопросу")));
 }
@@ -959,15 +965,20 @@ function App(){
     w.__hlTheme=theme;Q.setAttribute("data-theme",theme);
     try{localStorage.setItem("hl-theme2",theme);}catch(e){}
   },[theme]);
-  var tg=useState(null),toast=tg[0],setToast=tg[1];
+  var tg=useState([]),toastQ=tg[0],setToastQ=tg[1],lg=useState(false),leaving=lg[0],setLeaving=lg[1];
   var tref=useRef(null);
   useEffect(function(){
     var now=ACH.filter(function(x){return x.ok(P);}).map(function(x){return x.id;});
     if(tref.current===null){tref.current=now;return;}
     var fresh=ACH.filter(function(x){return now.indexOf(x.id)>=0&&tref.current.indexOf(x.id)<0;});
     tref.current=now;
-    if(fresh.length){setToast(fresh);clearTimeout(window.__whToastT);window.__whToastT=setTimeout(function(){setToast(null);},6500);}
+    if(fresh.length)setToastQ(function(q){return q.concat(fresh);});
   },[P]);
+  useEffect(function(){
+    if(!leaving)return;
+    var t=setTimeout(function(){setToastQ(function(q){return q.slice(1);});setLeaving(false);},450);
+    return function(){clearTimeout(t);};
+  },[leaving]);
   useEffect(function(){saveP(P);},[P]);
   useEffect(function(){window.scrollTo({top:0});},[view]);
 
@@ -978,7 +989,7 @@ function App(){
   function dropRunKey(key){setP(function(p){var r={},k;for(k in (p.runs||{}))if(k!==key)r[k]=p.runs[k];return Object.assign({},p,{runs:r});});}
   function start(sec,lvl){
     lvl=lvl||lv;var key=lvl+":"+sec,saved=runOf(P,key),nz=saved?restoreRun(saved):null;
-    if(!nz){nz={aid:newId(),sec:sec,lvl:lvl,qs:buildQs(sec,lvl),i:0,S:0,skips:0,ans:[],weak:[]};}
+    if(!nz){nz={aid:newId(),sec:sec,lvl:lvl,qs:buildQs(sec,lvl),i:0,S:0,rt:{},skips:0,ans:[],weak:[]};}
     var fb0=null;
     if(nz.ans.length>nz.i){var la=nz.ans[nz.i];if(la.chosen.q<2)fb0={chosen:la.chosen,best:la.best,q:la.chosen.q,wrong:[la.chosen.label]};}
     setZ(nz);setFb(fb0);setRep(null);setSel(key);setView("home");
@@ -987,7 +998,7 @@ function App(){
   function snapshot(zz,upto){
     if(!window.__whSaveAttempt||!zz.aid)return;
     var n=zz.qs.length;
-    var answers=zz.qs.slice(0,upto+1).map(function(Q){var X=zz.ans.find(function(a){return a.q.id===Q.id;});return {question_id:String(Q.id),question:Q.title,section:Q.section,chosen_q:X?X.chosen.q:null,best_q:X?X.best.q:null};});
+    var answers=zz.qs.slice(0,upto+1).map(function(Q){var X=zz.ans.find(function(a){return a.q.id===Q.id;});return {question_id:String(Q.id),question:Q.title,section:Q.section,chosen_q:X?X.chosen.q:null,best_q:X?X.best.q:null,wrong_tries:(zz.rt&&zz.rt[Q.id])||0};});
     var score=D.hy(Math.round(zz.S/Math.max(1,n*D.py)*100),0,100);
     window.__whSaveAttempt({score:score,total:n,skipped:zz.skips,level:zz.lvl,sectionTitle:secTitleOf(zz.sec),answers:answers,attemptId:zz.aid});
   }
@@ -998,13 +1009,15 @@ function App(){
     var wrong=prev.slice();if(opt.q<2)wrong.push(opt.label);
     setFb({chosen:opt,best:best,q:opt.q,wrong:wrong});
     if(!first){
-      if(opt.q>=2)return;
-      /* повторный неверный ответ тоже снимает баллы */
-      var rz={aid:z.aid,sec:z.sec,lvl:z.lvl,qs:z.qs,i:z.i,skips:z.skips,S:z.S+D.ry[opt.q],weak:z.weak,ans:z.ans};
+      var qp0=z.qp||0,qp1,S1;
+      if(opt.q<2){qp1=qp0+D.ry[opt.q];S1=z.S+D.ry[opt.q];}            /* повторная ошибка снимает баллы */
+      else{qp1=Math.max(1,qp0);S1=z.S+(qp1-qp0);}                       /* верный ответ после ошибок: минимум 1 балл за вопрос */
+      var rt1=Object.assign({},z.rt||{});if(opt.q<2)rt1[O.id]=(rt1[O.id]||0)+1;
+      var rz={aid:z.aid,sec:z.sec,lvl:z.lvl,qs:z.qs,i:z.i,skips:z.skips,S:S1,qp:qp1,rt:rt1,weak:z.weak,ans:z.ans};
       setZ(rz);snapshot(rz,rz.i);saveRun(rz);return;
     }
     var cz={aid:z.aid,sec:z.sec,lvl:z.lvl,qs:z.qs,i:z.i,skips:z.skips,
-      S:z.S+D.ry[opt.q],
+      S:z.S+D.ry[opt.q],qp:D.ry[opt.q],rt:Object.assign({},z.rt||{},(opt.q<2?(function(){var o={};o[O.id]=1;return o;})():{})),
       weak:(opt.q<=1&&z.weak.indexOf(O.id)<0)?z.weak.concat([O.id]):z.weak,
       ans:z.ans.concat([{q:O,chosen:opt,best:best}])};
     setZ(cz);
@@ -1013,7 +1026,7 @@ function App(){
   }
   function advance(){
     if(!z||!fb||fb.q<2)return;
-    var nz={aid:z.aid,sec:z.sec,lvl:z.lvl,qs:z.qs,i:z.i,S:z.S,ans:z.ans,weak:z.weak,skips:z.skips};
+    var nz={aid:z.aid,sec:z.sec,lvl:z.lvl,qs:z.qs,i:z.i,S:z.S,qp:0,rt:z.rt||{},ans:z.ans,weak:z.weak,skips:z.skips};
     if(nz.i+1>=nz.qs.length){finish(nz);return;}
     nz.i+=1;setZ(nz);setFb(null);
     saveRun(nz);
@@ -1063,7 +1076,11 @@ function App(){
         h("button",{type:"button",onClick:toProfile,"aria-label":"Профиль","aria-pressed":view==="profile",title:"Профиль",className:"w-8 h-8 rounded-lg grid place-items-center text-sm font-bold",style:{background:view==="profile"?"var(--accent-soft)":"var(--panel)",border:"1px solid "+(view==="profile"?"var(--accent)":"var(--panel-border)"),color:view==="profile"?"var(--accent)":"var(--text)"}},h(UserIcon,{size:18})),
         headerRight),
       (z&&view==="home")?h("div",{className:"h-[2px] w-full",style:{background:"var(--panel-border)"}},h("div",{className:"h-full progress-fill",style:{background:"var(--accent)",width:pct+"%"}})):null),
-    toast?h("div",{className:"wh-toasts",role:"status","aria-live":"polite"},toast.map(function(x){return h("div",{key:x.id,className:"wh-toast"},h("span",{className:"wh-toast-i"},x.ico),h("div",{},h("b",{},"Получено достижение: "+x.t),h("span",{},x.d)),h("button",{type:"button","aria-label":"Закрыть",onClick:function(){setToast(null);}},"×"));})):null,
+    toastQ.length?h("div",{className:"wh-toasts",role:"status","aria-live":"polite"},
+      h("div",{key:toastQ[0].id,className:"wh-toast"+(leaving?" out":"")},
+        h("div",{className:"wh-toast-row"},h("span",{className:"wh-toast-i"},toastQ[0].ico),h("div",{},h("b",{},"Получено достижение: "+toastQ[0].t),h("span",{},toastQ[0].d)),
+          h("button",{type:"button","aria-label":"Закрыть",onClick:function(){setLeaving(true);}},"×")),
+        h("div",{className:"wh-toast-bar"},h("i",{onAnimationEnd:function(){setLeaving(true);}})))):null,
     h("main",{className:"max-w-[1120px] mx-auto px-4 sm:px-6 py-6 sm:py-8 pb-20 sm:pb-8"},main));
 }
 
