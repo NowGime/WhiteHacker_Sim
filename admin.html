@@ -4,8 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WHITE_HACKER // Admin</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
 @property --bg{syntax:"<color>";inherits:true;initial-value:#fff}
 @property --bg-subtle{syntax:"<color>";inherits:true;initial-value:#fff}
@@ -116,12 +114,13 @@ tr.det td{background:var(--panel);padding:12px 16px}
 <section id="login" class="panel login">
 <h1>Вход администратора</h1>
 <form id="loginForm">
-<label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
+<label for="email">Логин</label><input id="email" type="text" autocomplete="username" required>
 <label for="password">Пароль</label><input id="password" type="password" autocomplete="current-password" required>
+<label for="server">Адрес сервера <span class="status">(необязательно)</span></label><input id="server" type="text" placeholder="https://stat.example.ru" autocomplete="off">
 <div class="actions" style="margin-top:18px"><button id="loginBtn" class="primary" type="submit">Войти</button></div>
 <div id="loginError" class="error"></div>
 </form>
-<p class="hint">Доступ есть только у аккаунтов, добавленных в таблицу wh_admins в Supabase. Создание аккаунта само по себе не даёт доступа.</p>
+<p class="hint">Логин и пароль задаются на сервере (переменные ADMIN_USER и ADMIN_PASSWORD). Для Google Apps Script вставьте в поле адреса ссылку на веб-приложение (…/exec). Если админка открыта с самого сервера, поле оставьте пустым.</p>
 </section>
 
 <section id="dashboard" class="hidden">
@@ -158,8 +157,28 @@ tr.det td{background:var(--panel);padding:12px 16px}
 </section>
 </div>
 <script>
-const SUPABASE_URL = "https://xgxaxxpfhbsjjfnnbfiq.supabase.co";
-const KEY = "sb_publishable_ynhheB4e2jsideg6wwAiRw_6lVSnI2w";
+// Адрес сервера статистики. Пусто = тот же сайт, с которого открыта админка.
+const DEFAULT_API = "";
+const getApi = () => { try { const v = localStorage.getItem("wh-api"); if (v !== null) return v; } catch(e){} return DEFAULT_API; };
+const apiBase = () => String(window.WH_API_URL || getApi() || "").trim().replace(/\/+$/, "");
+const isGas = () => /script\.google\.com|script\.googleusercontent\.com/.test(apiBase());
+// единый вызов API: свой сервер (REST) или Google Apps Script (маршруты через ?route=, без заголовка Authorization из-за CORS)
+async function api(route, o) {
+  o = o || {};
+  if (!isGas()) {
+    const m = {login:["POST","/api/login"], list:["GET","/api/admin/attempts"], del:["DELETE","/api/admin/attempts"]}[route];
+    const q = o.query ? "?" + new URLSearchParams(o.query) : "";
+    const h = {}; if (o.body) h["Content-Type"] = "application/json"; if (o.token) h.Authorization = "Bearer " + o.token;
+    return fetch(apiBase() + m[1] + q, {method:m[0], headers:h, body:o.body ? JSON.stringify(o.body) : undefined});
+  }
+  const gr = {login:"login", list:"list", del:"delete"}[route];
+  const q = Object.assign({route:gr}, o.query || {}); if (route === "list") q.token = o.token;
+  const body = route === "del" ? Object.assign({token:o.token, ids:String((o.query||{}).ids||"").split(",").map(Number)}) : o.body;
+  const r = await fetch(apiBase() + "?" + new URLSearchParams(route === "del" ? {route:gr} : q), body ? {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify(body)} : {});
+  const j = await r.json().catch(() => ({error:"Неверный ответ сервера"}));
+  const bad = !!(j && !Array.isArray(j) && j.error);
+  return {ok: r.ok && !bad, status: bad ? 401 : r.status, json: async () => j};
+}
 let accessToken = null, currentRows = [], selected = new Set(), shown = 100, rawCount = 0, openRow = null;
 const $ = id => document.getElementById(id);
 const PASS = 50, PAGE = 1000;
@@ -170,7 +189,7 @@ const TOPICS = {"Пароли и вход":"auth","Сайты и браузер"
 const TOPIC_ORDER = ["Пароли и вход","Сайты и браузер","Сети и Wi-Fi","Устройства и данные","Мошенники и соцсети"];
 const ENEMY = {"novice:auth":"Дядя Qwerty","novice:web":"Скидка-Соня","novice:network":"Кафе-Кеша","novice:devices":"Карманник Лёха","novice:social":"Валера-Безопасник","pro:auth":"Брутфорс","pro:web":"Мадам Подмена","pro:network":"Призрак эфира","pro:devices":"Потрошитель","pro:social":"Маска","hacker:auth":"Ключница","hacker:web":"Зеркальщик","hacker:network":"Эхо","hacker:devices":"Некромант","hacker:social":"Дирижёр"};
 const enemyOf = r => ENEMY[(r.level||"")+":"+(TOPICS[r.section_title]||"")] || "—";
-const headers = token => ({apikey:KEY, Authorization:"Bearer "+token});
+const headers = token => ({Authorization:"Bearer "+token});
 const escapeHtml = s => String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const attemptKey = r => String(r.id);
 
@@ -179,6 +198,7 @@ const THEMES = [["light","Light"],["dark","Dark"],["cyber","Cyber"],["nord","Nor
 function loadTheme(){ try{ const v = localStorage.getItem("hl-theme2"); if(THEMES.some(t=>t[0]===v)) return v; }catch(e){}
   try{ if(matchMedia("(prefers-color-scheme: dark)").matches) return "dark"; }catch(e){} return "light"; }
 $("theme").innerHTML = THEMES.map(t=>`<option value="${t[0]}">${t[1]}</option>`).join("");
+try{ $("server").value = localStorage.getItem("wh-api") ?? DEFAULT_API; }catch(e){}
 $("theme").value = loadTheme(); document.documentElement.setAttribute("data-theme", $("theme").value);
 $("theme").addEventListener("change", () => { const v=$("theme").value; document.documentElement.setAttribute("data-theme", v); try{ localStorage.setItem("hl-theme2", v); }catch(e){} });
 
@@ -186,11 +206,12 @@ $("theme").addEventListener("change", () => { const v=$("theme").value; document
 $("loginForm").addEventListener("submit", async e => {
   e.preventDefault(); $("loginBtn").disabled = true; $("loginError").textContent = "";
   try {
-    const r = await fetch(SUPABASE_URL+"/auth/v1/token?grant_type=password", {method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify({email:$("email").value,password:$("password").value})});
-    const data = await r.json(); if(!r.ok) throw new Error(data.msg || data.message || "Не удалось войти");
-    accessToken = data.access_token;
+    const base = $("server").value.trim().replace(/\/+$/, ""); try { localStorage.setItem("wh-api", base); } catch(e){}
+    const r = await api("login", {body:{user:$("email").value.trim(), password:$("password").value}}).catch(()=>{ throw new Error("Сервер недоступен. Проверьте адрес и интернет."); });
+    const data = await r.json(); if(!r.ok) throw new Error(data.error || "Не удалось войти");
+    accessToken = data.token;
     await loadData();
-    $("login").classList.add("hidden"); $("dashboard").classList.remove("hidden"); $("logout").classList.remove("hidden"); $("who").textContent = data.user?.email || "ADMIN";
+    $("login").classList.add("hidden"); $("dashboard").classList.remove("hidden"); $("logout").classList.remove("hidden"); $("who").textContent = data.user || "ADMIN";
   } catch(err) { $("loginError").textContent = err.message; accessToken = null; }
   finally { $("loginBtn").disabled = false; }
 });
@@ -219,8 +240,8 @@ async function loadData() {
   try {
     let all = [], offset = 0;
     for (let page = 0; page < 100; page++) {
-      const r = await fetch(SUPABASE_URL+"/rest/v1/wh_attempts?select=id,created_at,score,total_questions,correct_count,wrong_count,skipped_count,level,section_title,answers&order=created_at.desc&limit="+PAGE+"&offset="+offset, {headers:{...headers(accessToken),Accept:"application/json"}});
-      const data = await r.json(); if(!r.ok) throw new Error(data.message || data.details || "Ошибка чтения статистики");
+      const r = await api("list", {token:accessToken, query:{limit:PAGE, offset:offset}});
+      const data = await r.json(); if(!r.ok) throw new Error((data&&data.error) || "Ошибка чтения статистики");
       if(!data.length) break;
       all = all.concat(data); offset += data.length;
       $("loadStatus").textContent = "Загрузка... " + all.length;
@@ -315,16 +336,6 @@ function render(){
 }
 
 /* ---------- удаление ---------- */
-const SQL_HINT = `-- Выполните в Supabase → SQL Editor. В скобках подставьте то же условие, что в вашей политике SELECT для wh_attempts
--- (Authentication → Policies → wh_attempts), то есть проверку, что пользователь есть в wh_admins.
-grant delete on public.wh_attempts to authenticated;
-create policy "wh_admins can delete attempts" on public.wh_attempts
-  for delete to authenticated
-  using ( /* условие из политики SELECT */ );`;
-function showDelHint() {
-  $("delHint").innerHTML = '<b>Удалить не удалось: у аккаунта нет права DELETE на таблицу wh_attempts.</b><br>Это настройка безопасности в Supabase, а не ошибка страницы. Разрешите удаление администраторам:<pre>'+escapeHtml(SQL_HINT)+'</pre>';
-  $("delHint").classList.remove("hidden");
-}
 async function deleteAttempts(list) {
   const ids = [...new Set(list.flatMap(x => x.ids))];
   if(!ids.length) return;
@@ -334,12 +345,12 @@ async function deleteAttempts(list) {
   try {
     for(let i=0;i<ids.length;i+=50) {
       const chunk = ids.slice(i,i+50);
-      const r = await fetch(SUPABASE_URL+"/rest/v1/wh_attempts?id=in.("+chunk.map(encodeURIComponent).join(",")+")", {method:"DELETE", headers:{...headers(accessToken),Accept:"application/json",Prefer:"return=representation"}});
+      const r = await api("del", {token:accessToken, query:{ids:chunk.join(",")}});
       const body = await r.json().catch(()=>null);
-      if(!r.ok) { if(r.status===401||r.status===403) { showDelHint(); throw new Error("Нет права на удаление"); } throw new Error((body&&(body.message||body.details))||"Ошибка удаления"); }
-      deleted += Array.isArray(body) ? body.length : 0;
+      if(!r.ok) { if(r.status===401||r.status===403) { throw new Error("Сессия истекла: войдите снова"); } throw new Error((body&&body.error)||"Ошибка удаления"); }
+      deleted += body && body.deleted ? body.deleted : 0;
     }
-    if(deleted === 0) { showDelHint(); throw new Error("Ничего не удалено: нет права на удаление"); }
+    if(deleted === 0) throw new Error("Ничего не удалено");
     await loadData();
     $("loadStatus").textContent = "Удалено записей: "+deleted+" (попыток: "+list.length+"). "+$("loadStatus").textContent;
   } catch(err) { $("loadStatus").textContent = err.message; if(deleted) await loadData(); }
